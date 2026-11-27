@@ -98,6 +98,36 @@ foreach rezago in 1 3 5 {
 
 }
 
+
+*******************************************************
+**# Tabla disponibilidad variables
+local variables_resumir poteMine_oro_distnc_roca_m ///
+	poteMine_oro_distnc_aluv_m ///
+	tituMine_oro_AreaSo_tGrn_m2Fx ///
+	tituMine_oro_AreaSo_tOtr_m2Fx ///
+	mineIleg_oro_nwPrp_SR21_pct ///
+	clima_precpt_anual_tot_mm ///
+	clima_tmprtr_max_med_gCel ///
+	clima_tmprtr_min_med_gCel ///
+	prodAgr_total_ASembr_totl_ha ///
+	prodAgr_total_Produc_totl_ton 
+
+
+* Resumen por año
+tabstat `variables_resumir', by(anno) statistics(count) ///
+    columns(variables) format(%9.0f) nototal
+
+* Exportar resumen a Excel
+preserve
+    collapse (count) `variables_resumir' if !missing(anno), by(anno)
+    order anno `variables_resumir'
+    sort anno
+
+    export excel using "$out_descriptivas/conteo_validos_por_anno.xlsx", ///
+        sheet("Conteos") firstrow(variables) replace
+restore
+
+
 *******************************************************
 **# Regresión Directa
 *     ▄▄▄▄▄                ▄▄▄▄     ▀                           ▄          
@@ -299,6 +329,8 @@ restore
 * Hago este ejemplo para resolver un problema que tenía con
 * la longitud de los nombres de las variables
 *******************************************************
+
+
 
 * 1. Variables endógenas
 local mineria_ilegal mineIleg_oro_nwPrp_SR21_pct
