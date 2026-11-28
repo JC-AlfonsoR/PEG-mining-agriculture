@@ -635,4 +635,97 @@ foreach y of local resultados_agricolas   {
 
 *******************************************************
 **# Otras regresiones
-*do "$engines/e8502_VI_robustez_y_otros.do"
+* Pruebas de robustez
+*******************************************************
+**# Robustez: efectos fijos de departamento por año
+*******************************************************
+
+* El keep anterior conserva codigo_dane_municipio, pero elimina
+* id_municipio. Usamos el código DANE para recuperar el departamento.
+tempvar divipola departamento dpto_anno
+
+capture confirm numeric variable codigo_dane_municipio
+if _rc == 0 {
+    generate long `divipola' = codigo_dane_municipio
+}
+else {
+    generate long `divipola' = real(strtrim(codigo_dane_municipio))
+}
+
+* Ejemplos: 05001 -> 5 (Antioquia); 11001 -> 11 (Bogotá D.C.)
+assert inrange(`divipola', 1000, 99999) if !missing(codigo_dane_municipio)
+generate byte `departamento' = floor(`divipola' / 1000)
+egen long `dpto_anno' = group(`departamento' anno)
+
+* Usa la misma lista de resultados que en la sección principal.
+local resultados_robustez `resultados_agricolas'
+
+* local resultados_robustez `resAgro_todos_cultivos'
+
+tempvar log_resultado muestra_comun
+tempname diagnosticos
+
+foreach y of local resultados_robustez {
+
+    display as text _newline "Robustez con EF departamento por año: `y'"
+    generate `log_resultado' = log(1 + `y')
+
+    * Primero se estima el modelo más exigente. Su muestra efectiva
+    * incorpora cualquier observación que se pierda al absorber dpto-año.
+    quietly ivreghdfe `log_resultado' `controles_clima' ///
+        (`endogenas' = `instrumentos'), ///
+        absorb(codigo_dane_municipio `dpto_anno') ///
+        cluster(codigo_dane_municipio) first
+
+    generate byte `muestra_comun' = e(sample)
+
+    * Guardar el modelo de robustez y sus diagnósticos.
+    matrix `diagnosticos' = e(first)
+    quietly estadd scalar SW_ilegal = ///
+        el(`diagnosticos', rownumb(`diagnosticos', "SWF"), ///
+                           colnumb(`diagnosticos', "mi_ilegal"))
+    quietly estadd scalar SW_intlegal = ///
+        el(`diagnosticos', rownumb(`diagnosticos', "SWF"), ///
+                           colnumb(`diagnosticos', "mi_intlegal"))
+    estimates store rob_dpto_anno
+
+    * Reestimar la columna principal sobre la misma muestra.
+    quietly ivreghdfe `log_resultado' `controles_clima' ///
+        (`endogenas' = `instrumentos') if `muestra_comun', ///
+        absorb(codigo_dane_municipio anno) ///
+        cluster(codigo_dane_municipio) first
+
+    assert e(sample) == `muestra_comun'
+
+    matrix `diagnosticos' = e(first)
+    quietly estadd scalar SW_ilegal = ///
+        el(`diagnosticos', rownumb(`diagnosticos', "SWF"), ///
+                           colnumb(`diagnosticos', "mi_ilegal"))
+    quietly estadd scalar SW_intlegal = ///
+        el(`diagnosticos', rownumb(`diagnosticos', "SWF"), ///
+                           colnumb(`diagnosticos', "mi_intlegal"))
+    estimates store rob_mun_anno
+
+    * Una tabla comparativa por resultado agrícola.
+    * e(widstat) ya contiene el F de Kleibergen-Paap.
+    esttab rob_mun_anno rob_dpto_anno ///
+        using "outputs/regresiones/robustez_dpto_anno_`y'.md", ///
+        replace md ///
+        title("Robustez de efectos fijos: `y'") ///
+        mtitles("Municipio + año" "Municipio + departamento por año") ///
+        keep(mi_ilegal mi_intlegal) order(mi_ilegal mi_intlegal) ///
+        coeflabels(mi_ilegal "Minería ilegal" ///
+                   mi_intlegal "Intención de minería legal") ///
+        b(4) se(4) star(* 0.10 ** 0.05 *** 0.01) ///
+        stats(N N_clust widstat SW_ilegal SW_intlegal, ///
+            fmt(0 0 3 3 3) ///
+            labels("Observaciones" "Municipios" ///
+                   "Kleibergen-Paap rk Wald F" ///
+                   "F condicional SW: minería ilegal" ///
+                   "F condicional SW: intención legal")) ///
+        addnotes("Errores estándar agrupados por municipio." ///
+                 "Ambas columnas usan la misma muestra y los mismos controles climáticos.")
+
+    estimates drop rob_mun_anno rob_dpto_anno
+    drop `log_resultado' `muestra_comun'
+}
